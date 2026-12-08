@@ -12,7 +12,7 @@ class Settings(BaseSettings):
 
     # Gemini API
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.5-flash-lite"  # NLP 意圖解析的模型；2026-10-21 實測與 3.8-flash 準確度相同、p50 1.4 s vs 6.1 s
+    gemini_model: str = "gemini-3.5-flash-lite"  # NLP 意圖解析的模型；2026-10-21 實測與 3.8-flash 準確度相同、p50 1.4 s vs 6.1 s；2026-12-02 bench 57/57 p50 1.0 s，gemini-4-hydrogen 同樣 57/57 但 p50 5.2 s，故不換
 
     # Google Service Account 憑證（Shared Calendar 架構）
     google_service_account_json: str = ""   # Service Account JSON 金鑰（完整 JSON 字串）
