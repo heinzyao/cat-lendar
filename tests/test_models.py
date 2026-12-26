@@ -72,3 +72,17 @@ def test_event_details_optional_fields():
     assert details.location is None
     assert details.description is None
     assert details.all_day is False
+
+
+def test_gemini_schema_requires_event_details():
+    """選填時 Gemini 會漏掉這欄，把內容塞進 clarification_needed 重複到逾時。"""
+    from google import genai
+    from google.genai import _transformers
+
+    from app.models.intent import CalendarIntent, CalendarIntentPayload
+
+    # 檢查 SDK 實際送出的 schema，不只是 pydantic 的
+    schema = _transformers.t_schema(genai.Client(api_key="x")._api_client, CalendarIntentPayload)
+    assert "event_details" in schema.required
+    assert schema.properties["event_details"].nullable
+    assert CalendarIntent(action="query").event_details is None  # 內部建立不受影響

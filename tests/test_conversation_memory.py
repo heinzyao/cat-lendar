@@ -257,7 +257,7 @@ async def test_parse_intent_passes_history_as_messages():
     ]
 
     client, chat = _mock_chat_client(
-        CalendarIntentPayload(action="update", search_keyword="開會", confidence=0.9)
+        CalendarIntentPayload(event_details=None, action="update", search_keyword="開會", confidence=0.9)
     )
 
     with patch("app.services.nlp._get_client", return_value=client):
@@ -280,7 +280,7 @@ async def test_parse_intent_passes_history_as_messages():
 async def test_parse_intent_without_history():
     """不傳 history 時直接用 models.generate_content（不開 chat）"""
     client = _mock_client(
-        CalendarIntentPayload(action="query", confidence=0.9)
+        CalendarIntentPayload(event_details=None, action="query", confidence=0.9)
     )
 
     with patch("app.services.nlp._get_client", return_value=client):
@@ -301,7 +301,7 @@ async def test_parse_intent_system_prompt_includes_history_note():
     ]
 
     client, _ = _mock_chat_client(
-        CalendarIntentPayload(action="unknown", confidence=0.5)
+        CalendarIntentPayload(event_details=None, action="unknown", confidence=0.5)
     )
 
     with patch("app.services.nlp._get_client", return_value=client):

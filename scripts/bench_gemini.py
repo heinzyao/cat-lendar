@@ -152,7 +152,7 @@ async def bench(spec: str, reps: int) -> None:
     model, _, level = spec.partition(":")
     _use(model, level or None)
     lat: list[float] = []
-    ok = errs = 0
+    ok = errs = long_notes = 0
     wrong: set[str] = set()
 
     async def timed(coro, label):
@@ -172,6 +172,8 @@ async def bench(spec: str, reps: int) -> None:
             intent = await timed(nlp.parse_intent(msg, hist, user_id=f"bench-{r}-{i}"), msg)
             good = intent is not None and chk(intent)
             ok += good
+            # validator 截斷過的說明以「…」結尾，代表模型差點失控重複輸出
+            long_notes += bool(intent and (intent.clarification_needed or "").endswith("…"))
             if intent is not None and not good:
                 wrong.add(msg)
         for msg, day, hm in UPDATE_CASES:
@@ -192,7 +194,7 @@ async def bench(spec: str, reps: int) -> None:
     lat.sort()
     p90 = lat[int(0.9 * (len(lat) - 1))]
     print(f"{spec:28s} 準確 {ok}/{n}  p50 {statistics.median(lat):4.1f}s  p90 {p90:4.1f}s  "
-          f"max {lat[-1]:4.1f}s  err {errs}", flush=True)
+          f"max {lat[-1]:4.1f}s  err {errs}  說明過長 {long_notes}", flush=True)
     for w in sorted(wrong):
         print(f"    ✗ {w}", flush=True)
 

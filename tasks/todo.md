@@ -276,3 +276,14 @@ Google Calendar 查詢也成功，只差把結果送回 LINE。
 - [x] 部署 revision 00066-rh7：/health、/internal/notify、/internal/sync、模擬 webhook 都是 200；
       log 的錯誤只有模擬訊息的假 token。回滾目標 00065-s4v。
       image tag 是 `5bf0c6a`，但內容含未 commit 的改動，與該 commit 不同。
+
+# clarification_needed 失控重複輸出（2026-12-26）
+
+- [x] 根因：`event_details` 在 response_schema 是選填，「把它改到四點」這類接續句約 7% 會逾時。
+      80 次取樣裡失控的 7 次全都漏掉 `event_details`，有填的 58 次為 0：新時間沒欄位可放，全寫進最後的自由文字欄
+- [x] 修：`CalendarIntentPayload.event_details` 改必填、可為 null（不改 prompt）
+- [x] 試過但不採用：`maxLength`（API 不強制）、temperature 0（仍 6/80）、只改 prompt（仍 1–3%）
+- [x] 測試：檢查 SDK 實際送出的 schema；拿掉修正會失敗
+- [x] bench 144/144（修前同為 144/144），延遲不變；bench 多印「說明過長」次數
+- [x] 接續句壓測各 100 次：修前 3 次逾時、最久 20.0 s；修後 0 次、最久 1.3 s
+- [ ] 部署（等 owner 決定）
