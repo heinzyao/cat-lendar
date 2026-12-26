@@ -22,7 +22,7 @@ from app.services import auth, calendar, calendar_notify, line_messaging, nlp
 from app.services.nlp import RateLimitExceeded
 from app.store import firestore as store
 from app.utils import i18n
-from app.utils.datetime_utils import event_time, format_event_time, today_start
+from app.utils.datetime_utils import event_time, format_event_time, now_local, parse_event_time, today_start
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -268,7 +268,7 @@ async def _handle_query(
     if time_range is None and intent.search_keyword:
         time_range = _keyword_range()
     elif time_range is None:
-        now = datetime.now(timezone.utc)
+        now = now_local()
         time_range = TimeRange(start=now, end=now + timedelta(days=7))
 
     events = await calendar.query_events(
@@ -655,7 +655,7 @@ async def _set_reminder_on(user_id: str, event: dict, reminder_minutes: int) -> 
     """建立或更新單一行程的 Firestore 提醒，回傳該筆的回覆文字。開始時間無效時 raise ValueError。"""
     event_id = event["id"]
     try:
-        start_time = datetime.fromisoformat(event_time(event, "start"))
+        start_time = parse_event_time(event_time(event, "start"))
     except TypeError as e:
         raise ValueError(f"bad start time for {event_id}") from e
 

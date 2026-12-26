@@ -236,3 +236,54 @@ Google Calendar 查詢也成功，只差把結果送回 LINE。
 
 - 採用：AGENTS.md 還寫舊的 `_with_assumption_note` 截斷 → 已更新
 - 不採用：validator 移到 `CalendarIntentPayload` — Payload 只在 `nlp.py` 當 response_schema 用，解析後立刻轉成 `CalendarIntent`，沒有別的讀取端
+
+---
+
+# 時間固定用台灣時間（2026-12-26）
+
+- [x] 全天事件的純日期不再當成系統時間（Cloud Run 是 UTC）：新增 `parse_event_time`，
+      顯示、設提醒、日曆同步、二次解析 prompt 共用
+- [x] 全天事件顯示改為「日期 全天」（原本是 08:00 – 隔天 08:00）
+- [x] 寫入 Calendar 的定時事件帶 `timeZone`；查詢預設範圍改用 `now_local()`
+- [x] 測試 `tests/test_taipei_time.py`（`TZ=UTC` 下執行，105 passed、ruff 通過）
+- [x] 部署（revision 00066-rh7）
+
+## Review
+
+- Opus 二次審查未做：本次派工不允許開 helper。
+- 保留 UTC：Firestore 的內部時間戳（絕對時刻，不顯示給使用者）。
+
+## 全天事件結束日（2026-12-26）
+
+- [x] 寫入時 `end.date` 加一天；只改開始日時保留原天數
+- [x] 給 Gemini 的原行程改用含當天的最後一天（否則每改一次多一天）
+- [x] 兩個 prompt 明訂全天事件的 `end_time` 定義
+- [x] 測試 `tests/test_all_day.py`
+- [x] `scripts/bench_gemini.py` 比對 prompt 改動（結果見下）
+- [x] 部署（revision 00066-rh7）
+- Opus 二次審查未做：本次派工不允許開 helper。
+
+## 部署前審查（2026-12-26）
+
+- [x] 修：全天與定時互轉、或只給一端時間時，`start`／`end` 會混用 `date`／`dateTime`（API 會拒絕）→ `calendar._apply_times`
+- [x] 修：定時行程「改成全天」但沒給時間時，回覆已更新、實際沒改
+- [x] 修：全天行程改到「下午三點」時 Gemini 回 start=end，會寫出 0 分鐘行程 → 預設 1 小時
+- [x] 修：全天行程的提醒改以寫入日曆的 00:00 為準，與 `calendar_sync` 一致
+- [x] bench 加 5 題全天行程；3 輪 × 2 組：舊 prompt 120/144、新 prompt 142/144
+- 新 prompt 的 2 題失敗是「把它改到四點」逾時（504）。單獨重跑，新舊 prompt 都會發生
+  （累計舊 9/196、新 13/196），原因是 `clarification_needed` 失控重複輸出；既有問題，未修。
+  `NOTE_MAX_LEN` 只截斷解析後的文字，擋不住產生過程中的逾時。
+- [x] 部署 revision 00066-rh7：/health、/internal/notify、/internal/sync、模擬 webhook 都是 200；
+      log 的錯誤只有模擬訊息的假 token。回滾目標 00065-s4v。
+      image tag 是 `5bf0c6a`，但內容含未 commit 的改動，與該 commit 不同。
+
+# clarification_needed 失控重複輸出（2026-12-26）
+
+- [x] 根因：`event_details` 在 response_schema 是選填，「把它改到四點」這類接續句約 7% 會逾時。
+      80 次取樣裡失控的 7 次全都漏掉 `event_details`，有填的 58 次為 0：新時間沒欄位可放，全寫進最後的自由文字欄
+- [x] 修：`CalendarIntentPayload.event_details` 改必填、可為 null（不改 prompt）
+- [x] 試過但不採用：`maxLength`（API 不強制）、temperature 0（仍 6/80）、只改 prompt（仍 1–3%）
+- [x] 測試：檢查 SDK 實際送出的 schema；拿掉修正會失敗
+- [x] bench 144/144（修前同為 144/144），延遲不變；bench 多印「說明過長」次數
+- [x] 接續句壓測各 100 次：修前 3 次逾時、最久 20.0 s；修後 0 次、最久 1.3 s
+- [ ] 部署（等 owner 決定）

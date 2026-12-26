@@ -35,7 +35,7 @@ class EventDetails(BaseModel):
     """
     summary: str | None = None           # 行程名稱（標題）
     start_time: datetime | None = None   # 開始時間（ISO8601，含時區）
-    end_time: datetime | None = None     # 結束時間；create 時若未指定，預設開始後 1 小時
+    end_time: datetime | None = None     # 結束時間（未指定預設 1 小時）；全天事件是最後一天（含當天）
     location: str | None = None          # 地點（可選）
     description: str | None = None       # 備註說明（可選）
     all_day: bool = False                # 是否為全天事件；True 時使用 date 格式而非 dateTime
@@ -75,7 +75,9 @@ class CalendarIntentPayload(BaseModel):
     Gemini 把使用者原話再抄一遍，浪費 token 也讓 schema 說謊。
     """
     action: ActionType                      # 操作類型，決定後續分派邏輯
-    event_details: EventDetails | None = None  # 行程細節（create/update 用）
+    # 行程細節（create/update 用）。刻意不給預設值，讓 schema 標為必填（可為 null）：
+    # 選填時 Gemini 偶爾整欄漏掉，改把新時間寫進 clarification_needed，一路重複到逾時
+    event_details: EventDetails | None
     events: list[EventDetails] | None = Field(
         default=None, description="create 一次新增多個行程時，每個行程一筆"
     )                                          # 多筆新增；有值時優先於 event_details
@@ -106,6 +108,7 @@ class CalendarIntent(CalendarIntentPayload):
     - < 0.5：向使用者要求澄清，不執行操作（避免誤操作）
     - 模型在推定不明確資訊後會設 0.7+，並在 clarification_needed 說明推定內容
     """
+    event_details: EventDetails | None = None  # 必填只約束 Gemini，程式內部建立時可省略
     original_message: str | None = None        # 保留原始訊息，供 update 二次精細解析用
 
     @field_validator("clarification_needed")

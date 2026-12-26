@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from google import genai
 from google.genai import types
@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from app.config import settings
 from app.models.intent import CalendarIntent, CalendarIntentPayload, EventDetails
 from app.models.user import ConversationMessage
-from app.utils.datetime_utils import event_time, local_tz, now_local, weekday_name
+from app.utils.datetime_utils import event_time, local_tz, now_local, parse_event_time, weekday_name
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +152,7 @@ def _build_system_prompt(has_history: bool = False) -> str:
 
 規則：
 1. create: event_details 必填 summary 和 start_time。若未指定 end_time，預設 1 小時後。若有提及提前提醒，設定 reminder_minutes。
+   全天行程（含連續多天）設 all_day=true，end_time 填最後一天（含當天）的日期；單日則與 start_time 同一天。
    若一則訊息要新增多個行程，每個行程各放一筆到 events（各自填 summary、start_time），event_details 留 null。
 2. query: time_range 必填。「今天」=今天 00:00~23:59，「這週」=本週一~週日，「明天」=明天整天。
 3. update: search_keyword 或 time_range 用來找到要修改的行程，event_details 放新的值。
@@ -233,26 +234,31 @@ async def parse_intent(
 
 def _format_event_for_prompt(event: dict) -> str:
     """將 Calendar 格式的 event 轉成 prompt 可讀文字"""
-    tz = local_tz()
     summary = event.get("summary", "(無標題)")
     start_str, end_str = event_time(event, "start"), event_time(event, "end")
 
     try:
-        start_dt = datetime.fromisoformat(start_str).astimezone(tz)
-        end_dt = datetime.fromisoformat(end_str).astimezone(tz)
-        duration_minutes = int((end_dt - start_dt).total_seconds() / 60)
-        start_fmt = start_dt.strftime("%Y-%m-%d %H:%M")
-        end_fmt = end_dt.strftime("%Y-%m-%d %H:%M")
+        start_dt = parse_event_time(start_str)
+        end_dt = parse_event_time(end_str)
+        if len(start_str) == 10:  # 全天：Google 的 end.date 不含當天，給模型看含當天的最後一天
+            last = max(start_dt, end_dt - timedelta(days=1))
+            start_fmt = start_dt.strftime("%Y-%m-%d")
+            end_fmt = last.strftime("%Y-%m-%d")
+            duration = f"{(last - start_dt).days + 1} 天（全天事件）"
+        else:
+            start_fmt = start_dt.strftime("%Y-%m-%d %H:%M")
+            end_fmt = end_dt.strftime("%Y-%m-%d %H:%M")
+            duration = f"{int((end_dt - start_dt).total_seconds() / 60)} 分鐘"
     except (ValueError, TypeError):
         start_fmt = start_str
         end_fmt = end_str
-        duration_minutes = 0
+        duration = "0 分鐘"
 
     lines = [
         f"名稱：{summary}",
         f"開始：{start_fmt}",
         f"結束：{end_fmt}",
-        f"持續：{duration_minutes} 分鐘",
+        f"持續：{duration}",
     ]
     if event.get("location"):
         lines.append(f"地點：{event['location']}")
@@ -293,6 +299,7 @@ async def parse_update_details(
 3. 「延後/提前 N 小時/分鐘」→ 開始和結束各平移相同時間
 4. 「改成 N 小時/分鐘」→ 結束 = 原開始 + N 小時/分鐘（開始不變）
 5. 若只改名稱/地點/描述，時間欄位留 null
+6. 全天事件改日期或天數時，all_day 保持 true，start_time 和 end_time 都要填；end_time 是最後一天（含當天）
 
 目前時間：{now:%Y-%m-%d %H:%M} 星期{weekday_name(now)}
 時區：{settings.timezone}（所有時間都用這個時區輸出 ISO 8601、帶 {now.isoformat()[-6:]} 位移，不要換算成 UTC）

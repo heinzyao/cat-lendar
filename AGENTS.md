@@ -59,8 +59,10 @@ system/calendar_sync                 同步狀態
 - **一次新增多筆**：`CalendarIntentPayload.events` 有值時優先於 `event_details`。單筆失敗只標 ❌（`i18n.EVENT_CREATE_FAILED`），不中斷其餘；只有一筆時才照舊 raise。前幾筆已寫進日曆，整批回錯會讓使用者重送而重複建立。
 - **逾時要短於 Cloud Run 的 30 秒上限**：Calendar API 單次 8 秒（`calendar.HTTP_TIMEOUT_SEC`，自帶 httplib2.Http，不加 num_retries 免得重複建立）、Gemini 單次 20 秒（`nlp.GEMINI_TIMEOUT_MS`），webhook 整體 25 秒（`webhook.HANDLE_DEADLINE_SEC`，逾時回 `TIMEOUT_ERROR` 請使用者先查再重試）、/internal/sync 整體 25 秒。新增外部呼叫要沿用；改 `deploy.sh --timeout` 時 `tests/test_timeouts.py` 會檢查。
 - **Gemini 輸出的時間一律當本地時刻**：`nlp._localize_times()` 把非本地時區保留牆上時刻改標本地（Gemini 偶爾把 10:00 標成 +00:00）。只套在 Gemini 回傳的物件上；新增解析路徑要記得呼叫，程式內部建立的 model 不要套。刻意取捨：使用者明講外地時區（「紐約時間 9 點」）也會被當成台北 9 點——這是台灣的共用日曆，不支援跨時區。校正次數看 log 的「Gemini 回傳非本地時區」（每日早報有統計）。
+- **Calendar 回來的時間字串一律用 `parse_event_time()` 解析**：全天事件是純日期、沒有時區，直接 `astimezone()` 會當成系統時間（Cloud Run 是 UTC），差 8 小時。
+- **全天事件的結束日**：程式內部（`EventDetails.end_time`、給 Gemini 的原行程）一律是最後一天（含當天）；Google 的 `end.date` 不含當天，只在讀寫 API 的邊界加減一天。
 - **跨用戶通知在 reply 之後發**，避免拖到 reply token 過期；要 await 完成，不可丟到背景（Cloud Run 回應後會節流 CPU）。
-- **💡 推定說明**：Gemini 曾在這個自由文字欄位失控重複洗版。prompt 限 40 字之外，`CalendarIntent` 的 validator 以 `NOTE_MAX_LEN`（80）截斷，推定說明與低信心澄清兩條路徑都受保護——不要拿掉程式端截斷。
+- **💡 推定說明**：Gemini 曾在這個自由文字欄位失控重複洗版。prompt 限 40 字之外，`CalendarIntent` 的 validator 以 `NOTE_MAX_LEN`（80）截斷，推定說明與低信心澄清兩條路徑都受保護——不要拿掉程式端截斷。截斷擋不住產生過程中的逾時；根因是 `event_details` 選填時模型會整欄漏掉，把內容改寫進說明欄，所以 `CalendarIntentPayload.event_details` 必須維持必填（可為 null），不要加預設值。
 - **一次修改／取消多筆**：`CalendarIntentPayload.targets` 有值時優先於頂層搜尋欄位；單筆訊息也包成一個 target 走 `_handle_targets`。明確的直接並行執行（上限 4），模糊的列選單（可回「1 3」「全部」）。同一 target 套到多筆（match_all／複選）時二次解析失敗就標 ❌、不 fallback。二次解析不計使用者頻率限制。
 - **關鍵字搜尋在本地比對**：`query_events` 有 keyword 時不用 API `q`（中文子字串會漏），抓一頁 250 筆後子字串篩、多詞全中、忽略 `[LINE: ...]`；只給關鍵字時範圍是今天起 90 天。
 - `parse_update_details` 失敗時 fallback 到 `intent.event_details`；選擇暫存的 candidates 要帶 end/location/description，二次解析才算得出持續時間。
