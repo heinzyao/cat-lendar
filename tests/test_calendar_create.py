@@ -89,5 +89,5 @@ async def test_create_event_all_day_no_end_time():
 
     body = service.events.return_value.insert.call_args.kwargs["body"]
     assert body["start"]["date"] == "2024-03-20"
-    assert body["end"]["date"] == "2024-03-20"
+    assert body["end"]["date"] == "2024-03-21"
     mock_store.create_reminder.assert_not_called()

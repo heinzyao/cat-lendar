@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
 
 from googleapiclient.errors import HttpError
 
@@ -22,7 +21,7 @@ from app.services import auth
 from app.services.calendar import _execute, _get_service
 from app.config import settings
 from app.store import firestore as store
-from app.utils.datetime_utils import event_time
+from app.utils.datetime_utils import event_time, parse_event_time
 
 logger = logging.getLogger(__name__)
 
@@ -79,9 +78,7 @@ async def run_sync() -> dict:
             start_str = event_time(event, "start")
             if start_str:
                 try:
-                    new_start = datetime.fromisoformat(start_str)
-                    if new_start.tzinfo is None:
-                        new_start = new_start.replace(tzinfo=timezone.utc)
+                    new_start = parse_event_time(start_str)
                     updated = await store.update_reminders_time_by_event_id(event_id, new_start)
                     if updated:
                         logger.info("Sync: updated %d reminder(s) for event %s", updated, event_id)

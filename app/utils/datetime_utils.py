@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from zoneinfo import ZoneInfo
 
@@ -54,6 +54,16 @@ def event_time(event: dict, key: str) -> str:
     return when.get("dateTime", when.get("date", ""))
 
 
+def parse_event_time(value: str) -> datetime:
+    """Calendar 的 dateTime／date 字串 → 本地時區。
+
+    全天事件的純日期沒有時區，視為台北 00:00；直接 astimezone() 會當成系統時間
+    （Cloud Run 是 UTC），整整差 8 小時。
+    """
+    dt = datetime.fromisoformat(value)
+    return dt.replace(tzinfo=_tz) if dt.tzinfo is None else dt.astimezone(_tz)
+
+
 def format_event_time(start: str, end: str) -> str:
     """格式化 Google Calendar 行程時間，供 LINE 訊息顯示使用。
 
@@ -64,14 +74,19 @@ def format_event_time(start: str, end: str) -> str:
     顯示策略：
     - 同天行程：2026/03/08(Sun) 14:00–15:00（省略結束日期）
     - 跨天行程：2026/03/08(Sun) 22:00 – 2026/03/09(Mon) 02:00
-    - 全天/解析失敗：2026-03-08 – 2026-03-09
+    - 全天：2026/03/08(Sun) 全天（Google 的結束日期不含當天）
+    - 解析失敗：原始字串
     """
     # Google Calendar API 回傳 dateTime 或 date 格式，需要兩種處理
     try:
-        s = datetime.fromisoformat(start)
-        e = datetime.fromisoformat(end)
-        s_local = s.astimezone(_tz)  # 轉換為本地時區顯示
-        e_local = e.astimezone(_tz)
+        s_local = parse_event_time(start)
+        e_local = parse_event_time(end)
+
+        if len(start) == 10:  # YYYY-MM-DD：全天事件
+            last = max(s_local, e_local - timedelta(days=1))
+            if s_local == last:
+                return f"{s_local:%Y/%m/%d(%a)} 全天"
+            return f"{s_local:%Y/%m/%d(%a)} – {last:%Y/%m/%d(%a)} 全天"
 
         if s_local.date() == e_local.date():
             # 同一天：省略結束日期，格式更簡潔
@@ -79,7 +94,7 @@ def format_event_time(start: str, end: str) -> str:
         # 跨天：兩端都顯示完整日期
         return f"{s_local:%Y/%m/%d(%a) %H:%M} – {e_local:%Y/%m/%d(%a) %H:%M}"
     except (ValueError, TypeError):
-        # 全天事件或格式不符：直接顯示原始字串
+        # 格式不符：直接顯示原始字串
         return f"{start} – {end}" if start != end else start
 
 

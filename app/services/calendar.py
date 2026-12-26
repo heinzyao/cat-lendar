@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import re
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import google_auth_httplib2
@@ -20,7 +20,7 @@ from googleapiclient.discovery import build
 from app.config import settings
 from app.models.intent import EventDetails, TimeRange
 from app.store import firestore as store
-from app.utils.datetime_utils import to_date_str, to_rfc3339
+from app.utils.datetime_utils import event_time, parse_event_time, to_date_str, to_rfc3339
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +64,46 @@ def _build_description(original: str | None, line_user_id: str) -> str:
     return f"{base}\n{tag}".strip() if base else tag
 
 
+def _timed(dt: datetime) -> dict[str, str]:
+    """定時事件的 start/end：明確標 timeZone，不沿用日曆本身的時區設定。"""
+    return {"dateTime": to_rfc3339(dt), "timeZone": settings.timezone}
+
+
+def _all_day_end(last_day: datetime) -> dict[str, str]:
+    """全天事件的 end：內部用「最後一天（含當天）」，Google 的 end.date 不含當天，要加一天。"""
+    return {"date": to_date_str(last_day + timedelta(days=1))}
+
+
+def _apply_times(event: dict[str, Any], updates: EventDetails) -> None:
+    """把更新的時間寫進 event。start/end 必須同為 date 或同為 dateTime，混用會被 API 拒絕。"""
+    start, end = updates.start_time, updates.end_time
+    if not (start or end or updates.all_day):
+        return
+    was_all_day = "date" in event.get("start", {})
+
+    # 全天行程只給結束日時沒有時刻可用，仍視為全天
+    if updates.all_day or (was_all_day and not start):
+        if not (start and end):
+            old_start = parse_event_time(event_time(event, "start"))
+            # 退一微秒：全天的 end.date、定時的 24:00 結束都不含當天
+            old_last = parse_event_time(event_time(event, "end")) - timedelta(microseconds=1)
+            if start:  # 只搬開始日：保留原本天數
+                end = start + max(timedelta(0), old_last.date() - old_start.date())
+            else:
+                start, end = old_start, end or old_last
+        event["start"] = {"date": to_date_str(start)}
+        event["end"] = _all_day_end(max(start, end))
+        return
+
+    # 全天改成定時：沒有原時長可沿用，沒給有效結束時間就預設 1 小時
+    if was_all_day and (end is None or end <= start):
+        end = start + timedelta(hours=1)
+    if start:
+        event["start"] = _timed(start)
+    if end:
+        event["end"] = _timed(end)
+
+
 async def create_event(
     credentials: Credentials,
     details: EventDetails,
@@ -95,14 +135,14 @@ async def create_event(
     # 全天事件使用 date 格式，定時事件使用 dateTime 格式
     if details.all_day:
         body["start"] = {"date": to_date_str(details.start_time)}
-        end = details.end_time or details.start_time  # 全天事件若無結束時間，默認同一天
-        body["end"] = {"date": to_date_str(end)}
+        # 沒給結束日就是單日
+        body["end"] = _all_day_end(max(details.start_time, details.end_time or details.start_time))
     else:
-        body["start"] = {"dateTime": to_rfc3339(details.start_time)}
+        body["start"] = _timed(details.start_time)
         end_time = details.end_time
         if end_time is None:
             end_time = details.start_time + timedelta(hours=1)
-        body["end"] = {"dateTime": to_rfc3339(end_time)}
+        body["end"] = _timed(end_time)
 
     if details.location:
         body["location"] = details.location
@@ -131,8 +171,10 @@ async def create_event(
 
     # 若有提醒設定，同步寫入 Firestore 供 Bot 定時推播 LINE 通知
     if effective_minutes is not None and line_user_id and details.start_time:
+        # 以寫入日曆的時間為準：全天行程是當天 00:00，與 calendar_sync 一致
+        start_time = parse_event_time(event_time(body, "start"))
         await store.create_reminder(
-            line_user_id, event["id"], details.summary or "", details.start_time, effective_minutes
+            line_user_id, event["id"], details.summary or "", start_time, effective_minutes
         )
 
     return event
@@ -190,16 +232,7 @@ async def update_event(
 
     if updates.summary:
         event["summary"] = updates.summary
-    if updates.start_time:
-        if updates.all_day:
-            event["start"] = {"date": to_date_str(updates.start_time)}
-        else:
-            event["start"] = {"dateTime": to_rfc3339(updates.start_time)}
-    if updates.end_time:
-        if updates.all_day:
-            event["end"] = {"date": to_date_str(updates.end_time)}
-        else:
-            event["end"] = {"dateTime": to_rfc3339(updates.end_time)}
+    _apply_times(event, updates)
     if updates.location is not None:
         event["location"] = updates.location
 
@@ -223,12 +256,13 @@ async def update_event(
         existing_reminder = await store.get_reminder_by_event(line_user_id, event_id)
         if existing_reminder:
             minutes = existing_reminder["reminder_minutes"]
-            new_reminder_at = updates.start_time - timedelta(minutes=minutes)
+            start_time = parse_event_time(event_time(event, "start"))
+            new_reminder_at = start_time - timedelta(minutes=minutes)
             await store.update_reminder_by_event(
                 line_user_id,
                 event_id,
                 {
-                    "start_time": updates.start_time,
+                    "start_time": start_time,
                     "reminder_at": new_reminder_at,
                     "event_summary": updates.summary
                     or existing_reminder["event_summary"],

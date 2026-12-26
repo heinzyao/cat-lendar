@@ -63,6 +63,14 @@ def create_at(day: date, hour: int, reminder: int | None = None):
     return f
 
 
+def all_day(first: date, last: date):
+    def ok(d):
+        return bool(d and d.all_day and d.start_time and d.start_time.date() == first
+                    and (d.end_time or d.start_time).date() == last)
+    # parse_intent 回 CalendarIntent，parse_update_details 直接回 EventDetails
+    return lambda x: ok(x if hasattr(x, "all_day") else x.event_details or (x.events or [None])[0])
+
+
 def create_n(n: int):
     return lambda i: _act(i) == "create" and len(i.events or []) == n
 
@@ -94,6 +102,8 @@ INTENT_CASES = [
     ("明天幾點有空", action("query"), None),
     ("下下週三晚上七點跟大學同學吃飯", create_at(WED_AFTER_NEXT, 19), None),
     ("明天早上九點晨跑、中午十二點午餐、晚上八點看電影", create_n(3), None),
+    ("明天全天請假", all_day(TOMORROW, TOMORROW), None),
+    ("明天開始出差三天，全天", all_day(TOMORROW, TOMORROW + timedelta(days=2)), None),
     ("幫我弄一下", clarify, None),
     ("那個改一下", clarify, None),
     ("把它改到四點", targets("update", 1, kw="牙"), _DENTIST),
@@ -111,6 +121,15 @@ UPDATE_CASES = [
     ("牙醫改到明天", TOMORROW, (10, 0)),
     ("牙醫改到後天同一時間", TODAY + timedelta(days=2), (10, 0)),
 ]
+# 三天的全天行程（Google 的 end.date 不含當天）
+ALL_DAY_EVENT = {"id": "bench", "summary": "出差",
+                 "start": {"date": f"{_EV_DAY}"}, "end": {"date": f"{_EV_DAY + timedelta(days=3)}"}}
+ALL_DAY_UPDATE_CASES = [
+    ("出差延後一天", all_day(_EV_DAY + timedelta(days=1), _EV_DAY + timedelta(days=3))),
+    ("出差改到明天開始", all_day(TOMORROW, TOMORROW + timedelta(days=2))),
+    ("出差縮短成兩天", all_day(_EV_DAY, _EV_DAY + timedelta(days=1))),
+]
+N_CASES = len(INTENT_CASES) + len(UPDATE_CASES) + len(ALL_DAY_UPDATE_CASES)
 
 _orig_config = nlp._config
 
@@ -162,8 +181,14 @@ async def bench(spec: str, reps: int) -> None:
             ok += good
             if d is not None and not good:
                 wrong.add(f"[update] {msg} → {st}（預期 {day} {hm[0]:02d}:{hm[1]:02d}）")
+        for msg, chk in ALL_DAY_UPDATE_CASES:
+            d = await timed(nlp.parse_update_details(msg, ALL_DAY_EVENT, user_id=f"bench-a-{r}"), msg)
+            good = d is not None and chk(d)
+            ok += good
+            if d is not None and not good:
+                wrong.add(f"[全天 update] {msg} → {d.all_day} {d.start_time} ~ {d.end_time}")
 
-    n = reps * (len(INTENT_CASES) + len(UPDATE_CASES))
+    n = reps * N_CASES
     lat.sort()
     p90 = lat[int(0.9 * (len(lat) - 1))]
     print(f"{spec:28s} 準確 {ok}/{n}  p50 {statistics.median(lat):4.1f}s  p90 {p90:4.1f}s  "
@@ -177,7 +202,7 @@ async def main() -> None:
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--models", nargs="+", default=[settings.gemini_model])
     args = ap.parse_args()
-    print(f"今天 {TODAY}；每個設定 {args.reps} 輪 × {len(INTENT_CASES) + len(UPDATE_CASES)} 題")
+    print(f"今天 {TODAY}；每個設定 {args.reps} 輪 × {N_CASES} 題")
     for spec in args.models:
         await bench(spec, args.reps)
 

@@ -35,7 +35,7 @@ class EventDetails(BaseModel):
     """
     summary: str | None = None           # 行程名稱（標題）
     start_time: datetime | None = None   # 開始時間（ISO8601，含時區）
-    end_time: datetime | None = None     # 結束時間；create 時若未指定，預設開始後 1 小時
+    end_time: datetime | None = None     # 結束時間（未指定預設 1 小時）；全天事件是最後一天（含當天）
     location: str | None = None          # 地點（可選）
     description: str | None = None       # 備註說明（可選）
     all_day: bool = False                # 是否為全天事件；True 時使用 date 格式而非 dateTime
